@@ -1,0 +1,78 @@
+🏛️ AI-Powered Government Scheme Intelligence Engine
+Simplifying Welfare Schemes for Bharat through Multilingual 
+
+📌 Problem Statement
+Government welfare schemes are often published as long, complex PDF documents that are difficult for rural citizens to understand due to:
+Technical language
+English-heavy documentation
+Scattered eligibility criteria
+Lack of simplified guidance
+Limited multilingual accessibility
+This creates a gap between government initiatives and intended beneficiaries.
+
+🚀 Proposed Solution
+This project builds an AI-powered structured intelligence engine that transforms official government scheme documents into:
+📄 Structured JSON data
+🧾 Section-wise simplified explanations
+🌐 Multilingual text output
+🔊 Voice-enabled guidance
+The system converts complex policy PDFs into clear, actionable, citizen-friendly outputs.
+
+🧠 How It Works (Architecture Flow)
+1. User uploads official scheme PDF
+2. File stored in Amazon S3
+3. AWS Lambda triggers processing
+4. Amazon Bedrock (Claude model) extracts structured information
+5. Output converted into standardized JSON format
+6. Structured data stored in DynamoDB
+7. Multilingual summary generated
+8. Amazon Polly creates voice output
+9. Final result returned to user
+
+🏗️ Architecture Stack
+Amazon Bedrock (Claude) – Structured AI extraction
+AWS Lambda – Serverless processing
+Amazon S3 – PDF & audio storage
+Amazon DynamoDB – Structured JSON storage
+Amazon Polly – Multilingual voice output
+API Gateway – Backend API layer
+
+📂 Data Strategy
+Data Sources:
+Official Ministry Websites
+data.gov.in
+Press Information Bureau circulars
+Government operational guideline PDFs
+
+Data Processing:
+Raw PDF → Text Extraction
+AI-based structured section identification
+Conversion to standardized JSON schema
+Storage for scalable querying
+
+🌍 Key Features
+✔ Structured scheme intelligence
+✔ Eligibility & benefit extraction
+✔ Multilingual simplification
+✔ Voice-enabled accessibility
+✔ Scalable serverless architecture
+✔ Official data-backed processing
+
+🎯 Target Users
+Rural citizens
+Farmers
+Low-income beneficiaries
+Government service facilitators
+NGOs working in public welfare
+
+📹 Demo
+(Insert your demo video link here)
+
+🌐 Live Prototype
+(Insert deployed URL here)
+
+👩‍💻 Team
+AI for Bharat Hackathon –@Spsindhuja @Snehasajjan01
+
+💡 Vision
+To build an inclusive AI layer over public governance that ensures every citizen — regardless of language or literacy level — can understand and access government welfare schemes.
