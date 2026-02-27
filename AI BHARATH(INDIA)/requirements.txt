@@ -1,0 +1,7 @@
+streamlit
+PyPDF2
+gTTS
+click>=8.2.1
+langdetect
+deep-translator
+pdfminer.six
