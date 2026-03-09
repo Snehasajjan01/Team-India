@@ -1,0 +1,36 @@
+version = 0.1
+
+[default]
+[default.deploy]
+[default.deploy.parameters]
+stack_name = "ai-bharat-stack-dev"
+s3_prefix = "ai-bharat-stack-dev"
+capabilities = "CAPABILITY_IAM"
+parameter_overrides = "Environment=\"dev\""
+confirm_changeset = true
+resolve_s3 = true
+image_repositories = []
+
+[default.global.parameters]
+region = "us-east-1"
+
+[dev]
+[dev.deploy]
+[dev.deploy.parameters]
+stack_name = "ai-bharat-stack-dev"
+parameter_overrides = "Environment=dev"
+
+[staging]
+[staging.deploy]
+[staging.deploy.parameters]
+stack_name = "ai-bharat-stack-staging"
+parameter_overrides = "Environment=staging"
+
+[prod]
+[prod.deploy]
+[prod.deploy.parameters]
+stack_name = "ai-bharat-stack-prod"
+parameter_overrides = "Environment=prod"
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true
+resolve_s3 = true

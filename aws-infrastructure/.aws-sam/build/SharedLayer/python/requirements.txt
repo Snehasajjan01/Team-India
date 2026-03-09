@@ -1,0 +1,2 @@
+# No external dependencies for shared modules
+# All dependencies are AWS SDK (boto3) which is included in Lambda runtime

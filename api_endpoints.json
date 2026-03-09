@@ -1,0 +1,5 @@
+{
+  "ApiEndpoint": "https://wwyeliaold.execute-api.us-east-1.amazonaws.com/dev/upload",
+  "ApiId": "wwyeliaold",
+  "StatusApiEndpoint": "https://wwyeliaold.execute-api.us-east-1.amazonaws.com/dev/status/{job_id}"
+}

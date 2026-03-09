@@ -1,0 +1,483 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: AI Bharat - AWS Serverless Infrastructure
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+    - dev
+    - staging
+    - prod
+    Description: Environment name
+Globals:
+  Function:
+    Runtime: python3.11
+    Timeout: 30
+    MemorySize: 512
+  Api:
+    Cors:
+      AllowMethods: '''GET,POST,OPTIONS'''
+      AllowHeaders: '''Content-Type,Authorization'''
+      AllowOrigin: '''*'''
+    Auth:
+      ApiKeyRequired: false
+Resources:
+  InputBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName:
+        Fn::Sub: ai-bharat-input-${Environment}-${AWS::AccountId}-${AWS::Region}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+        - ServerSideEncryptionByDefault:
+            SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+        - Id: DeleteOldUploads
+          Status: Enabled
+          ExpirationInDays: 7
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+  OutputBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName:
+        Fn::Sub: ai-bharat-output-${Environment}-${AWS::AccountId}-${AWS::Region}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+        - ServerSideEncryptionByDefault:
+            SSEAlgorithm: AES256
+      CorsConfiguration:
+        CorsRules:
+        - AllowedOrigins:
+          - '*'
+          AllowedMethods:
+          - GET
+          - HEAD
+          AllowedHeaders:
+          - '*'
+          MaxAge: 3600
+      LifecycleConfiguration:
+        Rules:
+        - Id: TransitionToIA
+          Status: Enabled
+          Transitions:
+          - TransitionInDays: 30
+            StorageClass: STANDARD_IA
+          - TransitionInDays: 60
+            StorageClass: GLACIER
+        - Id: DeleteOldOutputs
+          Status: Enabled
+          ExpirationInDays: 180
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+  JobsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName:
+        Fn::Sub: ai-bharat-jobs-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+      - AttributeName: job_id
+        AttributeType: S
+      - AttributeName: user_id
+        AttributeType: S
+      - AttributeName: created_at
+        AttributeType: S
+      - AttributeName: status
+        AttributeType: S
+      KeySchema:
+      - AttributeName: job_id
+        KeyType: HASH
+      GlobalSecondaryIndexes:
+      - IndexName: user_id-created_at-index
+        KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+        - AttributeName: created_at
+          KeyType: RANGE
+        Projection:
+          ProjectionType: ALL
+      - IndexName: status-created_at-index
+        KeySchema:
+        - AttributeName: status
+          KeyType: HASH
+        - AttributeName: created_at
+          KeyType: RANGE
+        Projection:
+          ProjectionType: ALL
+      TimeToLiveSpecification:
+        Enabled: true
+        AttributeName: ttl
+      SSESpecification:
+        SSEEnabled: true
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName:
+        Fn::Sub: ai-bharat-dlq-${Environment}
+      MessageRetentionPeriod: 1209600
+  ProcessingQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName:
+        Fn::Sub: ai-bharat-processing-${Environment}
+      VisibilityTimeout: 900
+      MessageRetentionPeriod: 86400
+      ReceiveMessageWaitTimeSeconds: 20
+      RedrivePolicy:
+        deadLetterTargetArn:
+          Fn::GetAtt:
+          - DeadLetterQueue
+          - Arn
+        maxReceiveCount: 3
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName:
+        Fn::Sub: ai-bharat-alerts-${Environment}
+      DisplayName: AI Bharat Alerts
+  FrontendBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName:
+        Fn::Sub: ai-bharat-frontend-${Environment}-${AWS::AccountId}
+      WebsiteConfiguration:
+        IndexDocument: index.html
+        ErrorDocument: index.html
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: false
+        BlockPublicPolicy: false
+        IgnorePublicAcls: false
+        RestrictPublicBuckets: false
+  FrontendBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket:
+        Ref: FrontendBucket
+      PolicyDocument:
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: cloudfront.amazonaws.com
+          Action: s3:GetObject
+          Resource:
+            Fn::Sub: ${FrontendBucket.Arn}/*
+          Condition:
+            StringEquals:
+              AWS:SourceArn:
+                Fn::Sub: arn:aws:cloudfront::${AWS::AccountId}:distribution/${FrontendDistribution}
+  FrontendOAC:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name:
+          Fn::Sub: ai-bharat-frontend-oac-${Environment}
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+  FrontendDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        DefaultRootObject: index.html
+        HttpVersion: http2and3
+        PriceClass: PriceClass_100
+        Origins:
+        - Id: S3Origin
+          DomainName:
+            Fn::GetAtt:
+            - FrontendBucket
+            - RegionalDomainName
+          S3OriginConfig:
+            OriginAccessIdentity: ''
+          OriginAccessControlId:
+            Ref: FrontendOAC
+        DefaultCacheBehavior:
+          TargetOriginId: S3Origin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods:
+          - GET
+          - HEAD
+          - OPTIONS
+          CachedMethods:
+          - GET
+          - HEAD
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          OriginRequestPolicyId: 88a5eaf4-2fd4-4709-b370-b4c650ea3fcf
+          Compress: true
+        CustomErrorResponses:
+        - ErrorCode: 403
+          ResponseCode: 200
+          ResponsePagePath: /index.html
+        - ErrorCode: 404
+          ResponseCode: 200
+          ResponsePagePath: /index.html
+        ViewerCertificate:
+          CloudFrontDefaultCertificate: true
+  AIBharatApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName:
+        Ref: Environment
+      Cors:
+        AllowMethods: '''GET,POST,OPTIONS'''
+        AllowHeaders: '''Content-Type,Authorization'''
+        AllowOrigin: '''*'''
+      Auth:
+        ApiKeyRequired: false
+  SharedLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName:
+        Fn::Sub: ai-bharat-shared-${Environment}
+      Description: Shared modules for AI Bharat Lambda functions v3 with simplifier
+      ContentUri: SharedLayer
+      CompatibleRuntimes:
+      - python3.11
+    Metadata:
+      BuildMethod: python3.11
+      SamResourceId: SharedLayer
+  FontsLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName:
+        Fn::Sub: ai-bharat-fonts-${Environment}
+      Description: Noto Sans fonts for multilingual poster generation v4
+      ContentUri: ..\..\..\layers\fonts
+      CompatibleRuntimes:
+      - python3.11
+  UploadFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName:
+        Fn::Sub: ai-bharat-upload-${Environment}-${AWS::AccountId}-${AWS::Region}
+      CodeUri: UploadFunction
+      Handler: handler.lambda_handler
+      Layers:
+      - Ref: SharedLayer
+      Environment:
+        Variables:
+          ENVIRONMENT:
+            Ref: Environment
+          INPUT_BUCKET:
+            Ref: InputBucket
+          OUTPUT_BUCKET:
+            Ref: OutputBucket
+          JOBS_TABLE:
+            Ref: JobsTable
+          QUEUE_URL:
+            Ref: ProcessingQueue
+      Policies:
+      - S3ReadPolicy:
+          BucketName:
+            Ref: InputBucket
+      - S3WritePolicy:
+          BucketName:
+            Ref: InputBucket
+      - DynamoDBCrudPolicy:
+          TableName:
+            Ref: JobsTable
+      - SQSSendMessagePolicy:
+          QueueName:
+            Fn::GetAtt:
+            - ProcessingQueue
+            - QueueName
+      Events:
+        UploadApi:
+          Type: Api
+          Properties:
+            Path: /upload
+            Method: POST
+            RestApiId:
+              Ref: AIBharatApi
+        GetPresignedUrl:
+          Type: Api
+          Properties:
+            Path: /upload
+            Method: GET
+            RestApiId:
+              Ref: AIBharatApi
+    Metadata:
+      SamResourceId: UploadFunction
+  ProcessorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName:
+        Fn::Sub: ai-bharat-processor-${Environment}-${AWS::AccountId}-${AWS::Region}
+      CodeUri: ProcessorFunction
+      Handler: handler.lambda_handler
+      Timeout: 890
+      MemorySize: 3000
+      Layers:
+      - Ref: FontsLayer
+      Environment:
+        Variables:
+          ENVIRONMENT:
+            Ref: Environment
+          INPUT_BUCKET:
+            Ref: InputBucket
+          OUTPUT_BUCKET:
+            Ref: OutputBucket
+          JOBS_TABLE:
+            Ref: JobsTable
+          QUEUE_URL:
+            Ref: ProcessingQueue
+          SNS_TOPIC_ARN:
+            Ref: AlertTopic
+          FONT_DIRECTORY: /opt/fonts
+      Policies:
+      - S3ReadPolicy:
+          BucketName:
+            Ref: InputBucket
+      - S3CrudPolicy:
+          BucketName:
+            Ref: OutputBucket
+      - DynamoDBCrudPolicy:
+          TableName:
+            Ref: JobsTable
+      - SNSPublishMessagePolicy:
+          TopicName:
+            Fn::GetAtt:
+            - AlertTopic
+            - TopicName
+      - Statement:
+        - Effect: Allow
+          Action:
+          - polly:SynthesizeSpeech
+          - polly:DescribeVoices
+          Resource: '*'
+      - Statement:
+        - Effect: Allow
+          Action:
+          - translate:TranslateText
+          Resource: '*'
+      Events:
+        SQSEvent:
+          Type: SQS
+          Properties:
+            Queue:
+              Fn::GetAtt:
+              - ProcessingQueue
+              - Arn
+            BatchSize: 1
+    Metadata:
+      BuildMethod: python3.11
+      SamResourceId: ProcessorFunction
+  StatusFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName:
+        Fn::Sub: ai-bharat-status-${Environment}-${AWS::AccountId}-${AWS::Region}
+      CodeUri: StatusFunction
+      Handler: handler.lambda_handler
+      Timeout: 10
+      MemorySize: 256
+      Layers:
+      - Ref: SharedLayer
+      Environment:
+        Variables:
+          ENVIRONMENT:
+            Ref: Environment
+          INPUT_BUCKET:
+            Ref: InputBucket
+          OUTPUT_BUCKET:
+            Ref: OutputBucket
+          JOBS_TABLE:
+            Ref: JobsTable
+      Policies:
+      - DynamoDBReadPolicy:
+          TableName:
+            Ref: JobsTable
+      - S3ReadPolicy:
+          BucketName:
+            Ref: OutputBucket
+      Events:
+        StatusApi:
+          Type: Api
+          Properties:
+            Path: /status/{job_id}
+            Method: GET
+            RestApiId:
+              Ref: AIBharatApi
+    Metadata:
+      SamResourceId: StatusFunction
+Outputs:
+  ApiEndpoint:
+    Description: API Gateway endpoint URL for Upload
+    Value:
+      Fn::Sub: https://${AIBharatApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}/upload
+    Export:
+      Name:
+        Fn::Sub: ${AWS::StackName}-ApiEndpoint
+  StatusApiEndpoint:
+    Description: API Gateway endpoint URL for Status
+    Value:
+      Fn::Sub: https://${AIBharatApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}/status/{job_id}
+    Export:
+      Name:
+        Fn::Sub: ${AWS::StackName}-StatusApiEndpoint
+  ApiId:
+    Description: API Gateway ID
+    Value:
+      Ref: AIBharatApi
+    Export:
+      Name:
+        Fn::Sub: ${AWS::StackName}-ApiId
+  InputBucketName:
+    Description: Input S3 bucket name
+    Value:
+      Ref: InputBucket
+    Export:
+      Name:
+        Fn::Sub: ${AWS::StackName}-InputBucket
+  OutputBucketName:
+    Description: Output S3 bucket name
+    Value:
+      Ref: OutputBucket
+    Export:
+      Name:
+        Fn::Sub: ${AWS::StackName}-OutputBucket
+  JobsTableName:
+    Description: DynamoDB jobs table name
+    Value:
+      Ref: JobsTable
+    Export:
+      Name:
+        Fn::Sub: ${AWS::StackName}-JobsTable
+  QueueUrl:
+    Description: SQS queue URL
+    Value:
+      Ref: ProcessingQueue
+    Export:
+      Name:
+        Fn::Sub: ${AWS::StackName}-QueueUrl
+  FrontendBucketName:
+    Description: Frontend S3 bucket name
+    Value:
+      Ref: FrontendBucket
+    Export:
+      Name:
+        Fn::Sub: ${AWS::StackName}-FrontendBucket
+  FrontendDistributionId:
+    Description: CloudFront distribution ID
+    Value:
+      Ref: FrontendDistribution
+    Export:
+      Name:
+        Fn::Sub: ${AWS::StackName}-FrontendDistributionId
+  FrontendUrl:
+    Description: Frontend URL
+    Value:
+      Fn::Sub: https://${FrontendDistribution.DomainName}
+    Export:
+      Name:
+        Fn::Sub: ${AWS::StackName}-FrontendUrl

@@ -1,0 +1,288 @@
+"""
+Poster generation module using Pillow
+Creates visual posters from scheme JSON in multiple languages
+"""
+import logging
+from io import BytesIO
+from typing import Dict, List, Tuple, Optional
+
+try:
+    from PIL import Image, ImageDraw, ImageFont
+except ImportError:
+    Image = ImageDraw = ImageFont = None
+
+logger = logging.getLogger(__name__)
+
+
+class PosterGenerationError(Exception):
+    """Custom exception for poster generation errors"""
+    pass
+
+
+class PosterGenerator:
+    """Generate visual posters from scheme data"""
+    
+    def __init__(self, width: int = 1080, height: int = 1920):
+        """
+        Initialize poster generator
+        
+        Args:
+            width: Poster width in pixels
+            height: Poster height in pixels
+        """
+        if Image is None:
+            raise PosterGenerationError("Pillow library not available")
+        
+        self.width = width
+        self.height = height
+        self.background_color = (255, 255, 255)  # White
+        self.primary_color = (255, 140, 0)  # Saffron
+        self.secondary_color = (0, 128, 0)  # Green
+        self.text_color = (0, 0, 0)  # Black
+        self.padding = 40
+        self.line_spacing = 10
+    
+    def generate(self, schema: Dict, language: str) -> bytes:
+        """
+        Generate poster and return PNG bytes
+        
+        Args:
+            schema: Scheme JSON data
+            language: Language code (en, hi, kn, te, ta)
+            
+        Returns:
+            PNG image as bytes
+        """
+        try:
+            # Create image
+            img = Image.new('RGB', (self.width, self.height), self.background_color)
+            draw = ImageDraw.Draw(img)
+            
+            # Load fonts
+            title_font = self._get_font(language, 50)
+            heading_font = self._get_font(language, 36)
+            body_font = self._get_font(language, 28)
+            small_font = self._get_font(language, 24)
+            
+            y_offset = self.padding
+            
+            # Draw header bar
+            draw.rectangle(
+                [(0, 0), (self.width, 120)],
+                fill=self.primary_color
+            )
+            
+            # Draw title
+            title = schema.get('title', 'Government Scheme')
+            y_offset = self._draw_centered_text(
+                draw, title, title_font, (255, 255, 255),
+                y_offset + 30, max_width=self.width - 2 * self.padding
+            )
+            
+            y_offset = 140
+            
+            # Draw sections
+            sections = [
+                ("👥 Who Can Apply", [
+                    schema.get('target_group', ''),
+                    schema.get('eligibility', '')
+                ]),
+                ("✨ Benefits", self._split_into_bullets(schema.get('benefits', ''))),
+                ("📄 Documents Needed", self._split_into_bullets(schema.get('documents_required', ''))),
+                ("📝 How to Apply", self._split_into_steps(schema.get('application_process', '')))
+            ]
+            
+            for heading, content in sections:
+                if not any(content):
+                    continue
+                
+                # Draw section heading
+                y_offset = self._draw_text(
+                    draw, heading, heading_font, self.primary_color,
+                    self.padding, y_offset, max_width=self.width - 2 * self.padding
+                )
+                y_offset += self.line_spacing
+                
+                # Draw section content
+                for item in content:
+                    if item and item.strip():
+                        y_offset = self._draw_text(
+                            draw, f"  • {item}", body_font, self.text_color,
+                            self.padding + 20, y_offset,
+                            max_width=self.width - 2 * self.padding - 40
+                        )
+                        y_offset += self.line_spacing
+                
+                y_offset += 20
+            
+            # Draw footer
+            y_offset = self.height - 120
+            draw.rectangle(
+                [(0, y_offset), (self.width, self.height)],
+                fill=(240, 240, 240)
+            )
+            
+            # Official link
+            if schema.get('official_link'):
+                y_offset = self._draw_centered_text(
+                    draw, f"🔗 {schema['official_link']}", small_font,
+                    self.text_color, y_offset + 20,
+                    max_width=self.width - 2 * self.padding
+                )
+            
+            # Last updated
+            if schema.get('last_updated'):
+                self._draw_centered_text(
+                    draw, f"📅 Last Updated: {schema['last_updated']}",
+                    small_font, self.text_color, y_offset + 10,
+                    max_width=self.width - 2 * self.padding
+                )
+            
+            # Convert to bytes
+            return self._image_to_bytes(img)
+            
+        except Exception as e:
+            logger.error(f"Failed to generate poster: {e}")
+            raise PosterGenerationError(f"Poster generation failed: {str(e)}")
+    
+    def _get_font(self, language: str, size: int):
+        """
+        Get appropriate font for language
+        
+        Args:
+            language: Language code
+            size: Font size
+            
+        Returns:
+            Font object
+        """
+        # Font mapping for different languages
+        font_map = {
+            'en': 'DejaVuSans.ttf',
+            'hi': 'NotoSansDevanagari-Regular.ttf',
+            'kn': 'NotoSansKannada-Regular.ttf',
+            'te': 'NotoSansTelugu-Regular.ttf',
+            'ta': 'NotoSansTamil-Regular.ttf'
+        }
+        
+        font_name = font_map.get(language, 'DejaVuSans.ttf')
+        
+        try:
+            # Try to load the font
+            return ImageFont.truetype(font_name, size)
+        except:
+            # Fallback to default font
+            try:
+                return ImageFont.truetype('DejaVuSans.ttf', size)
+            except:
+                # Last resort: use default PIL font
+                return ImageFont.load_default()
+    
+    def _draw_text(
+        self,
+        draw,
+        text: str,
+        font,
+        color: Tuple[int, int, int],
+        x: int,
+        y: int,
+        max_width: int
+    ) -> int:
+        """
+        Draw text with word wrapping
+        
+        Returns:
+            New y position after text
+        """
+        words = text.split()
+        lines = []
+        current_line = []
+        
+        for word in words:
+            test_line = ' '.join(current_line + [word])
+            bbox = draw.textbbox((0, 0), test_line, font=font)
+            width = bbox[2] - bbox[0]
+            
+            if width <= max_width:
+                current_line.append(word)
+            else:
+                if current_line:
+                    lines.append(' '.join(current_line))
+                current_line = [word]
+        
+        if current_line:
+            lines.append(' '.join(current_line))
+        
+        # Draw lines
+        for line in lines:
+            draw.text((x, y), line, font=font, fill=color)
+            bbox = draw.textbbox((0, 0), line, font=font)
+            line_height = bbox[3] - bbox[1]
+            y += line_height + 5
+        
+        return y
+    
+    def _draw_centered_text(
+        self,
+        draw,
+        text: str,
+        font,
+        color: Tuple[int, int, int],
+        y: int,
+        max_width: int
+    ) -> int:
+        """
+        Draw centered text
+        
+        Returns:
+            New y position after text
+        """
+        bbox = draw.textbbox((0, 0), text, font=font)
+        text_width = bbox[2] - bbox[0]
+        text_height = bbox[3] - bbox[1]
+        
+        x = (self.width - text_width) // 2
+        draw.text((x, y), text, font=font, fill=color)
+        
+        return y + text_height
+    
+    def _split_into_bullets(self, text: str) -> List[str]:
+        """Split text into bullet points"""
+        if not text:
+            return []
+        
+        # Split by common delimiters
+        items = []
+        for delimiter in ['\n', '.', ',', ';']:
+            if delimiter in text:
+                items = [item.strip() for item in text.split(delimiter) if item.strip()]
+                if len(items) > 1:
+                    break
+        
+        if not items:
+            items = [text]
+        
+        # Limit to 5 items and 80 chars each
+        return [item[:80] for item in items[:5]]
+    
+    def _split_into_steps(self, text: str) -> List[str]:
+        """Split text into numbered steps"""
+        if not text:
+            return []
+        
+        # Try to find numbered steps
+        import re
+        steps = re.split(r'\d+[\).\]]\s*', text)
+        steps = [step.strip() for step in steps if step.strip()]
+        
+        if not steps:
+            steps = self._split_into_bullets(text)
+        
+        # Add step numbers
+        return [f"{i+1}. {step[:80]}" for i, step in enumerate(steps[:5])]
+    
+    def _image_to_bytes(self, img) -> bytes:
+        """Convert PIL Image to PNG bytes"""
+        buffer = BytesIO()
+        img.save(buffer, format='PNG', optimize=True)
+        return buffer.getvalue()
